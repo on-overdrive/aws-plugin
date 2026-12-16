@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AWS</title>
+    <link rel="stylesheet" href="panel.css" />
+    <script src="/plugin-sdk/overdrive.js"></script>
+    <script src="../aws.js"></script>
+    <script src="icons.js"></script>
+    <script src="elements.js"></script>
+    <script src="preferences.js"></script>
+    <script src="resource-logs.js"></script>
+    <script src="resource-row.js"></script>
+    <script src="panel.js" defer></script>
+  </head>
+  <body>
+    <header hidden>
+      <div class="pickers">
+        <div class="picker" id="profile-picker" hidden>
+          <label for="profile">Profile</label>
+          <select id="profile"></select>
+          <button
+            type="button"
+            class="icon-button"
+            id="favorite-profile"
+          ></button>
+        </div>
+        <div class="picker">
+          <label for="region">Region</label>
+          <select id="region"></select>
+          <button
+            type="button"
+            class="icon-button"
+            id="refresh"
+            title="Refresh"
+            aria-label="Refresh"
+          ></button>
+        </div>
+      </div>
+      <div class="filters" id="filters" role="group" aria-label="State"></div>
+    </header>
+    <main id="content"></main>
+  </body>
+</html>
