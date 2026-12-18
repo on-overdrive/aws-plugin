@@ -2,7 +2,7 @@
   "apiVersion": 2,
   "identifier": "aws",
   "name": "AWS",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Shows the EC2 instances and the RDS databases of a region, with their tags and logs, and starts or stops them with the AWS CLI.",
   "permissions": ["process.run"],
   "main": "main.js",
