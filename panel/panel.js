@@ -1,19 +1,28 @@
 // The panel: the instances and databases of the profile and region chosen,
 // the favorites first.
 
-/** How long after a reading the resources changing state are read again. */
-const CHANGE_CHECK_DELAY = 8 * 1000;
+/**
+ * How long the resources read are shown again without reading them anew,
+ * when none of them is changing state.
+ */
+const FRESH_FOR = 60 * 1000;
 
+/**
+ * `changeCheckDelay`: how long after a reading a service with a resource
+ * changing state is read again. A database takes minutes to start or stop.
+ */
 const SERVICES = {
   ec2: {
     title: "EC2 instances",
     none: "No EC2 instances",
     list: Aws.listInstances,
+    changeCheckDelay: 8 * 1000,
   },
   rds: {
     title: "RDS databases",
     none: "No RDS databases",
     list: Aws.listDatabases,
+    changeCheckDelay: 30 * 1000,
   },
 };
 
@@ -74,14 +83,24 @@ let blocking = null;
 let services = emptyServices();
 /** The rows on screen, by service and identifier, kept when they change. */
 let rows = new Map();
-let changeCheck = 0;
+/** The profiles whose regions are being read. */
+const readingRegions = new Set();
 
 function emptyServices() {
-  // `reading` counts the readings, so that a slow one never replaces a later one.
+  // `reading` counts the readings, so that a slow one never replaces a later
+  // one; `readAt` dates the resources, and `changeCheck` is the timer that
+  // reads them again.
   return Object.fromEntries(
     Object.keys(SERVICES).map((service) => [
       service,
-      { resources: null, error: "", loading: false, reading: 0 },
+      {
+        resources: null,
+        error: "",
+        loading: false,
+        reading: 0,
+        readAt: 0,
+        changeCheck: 0,
+      },
     ]),
   );
 }
@@ -103,74 +122,131 @@ async function loadService(service) {
     if (isCurrent()) {
       state.resources = resources;
       state.error = "";
+      keepResources(service);
     }
   } catch (error) {
     if (isCurrent()) {
       state.error = error.message;
       if (BLOCKING_FAILURES[error.kind]) {
         blocking = error;
+        stopChangeChecks();
       }
     }
   } finally {
     if (isCurrent()) {
       state.loading = false;
       render();
-      scheduleChangeCheck();
+      scheduleChangeCheck(service);
     }
   }
 }
 
-async function loadResources() {
+/** Dates the resources of a service, and keeps them for the next showing. */
+function keepResources(service) {
+  const state = services[service];
+  state.readAt = Date.now();
+  cache.keepReading(selection, service, state.resources, state.readAt);
+}
+
+/**
+ * Shows the resources of a service read before, and tells whether they are
+ * recent enough not to read them now.
+ */
+function restoreResources(service) {
+  const kept = cache.reading(selection, service);
+  if (!kept) {
+    return false;
+  }
+  const state = services[service];
+  state.resources = kept.resources;
+  state.readAt = kept.readAt;
+  if (kept.resources.some(Aws.isChanging)) {
+    // Read again when the delay since that reading runs out.
+    scheduleChangeCheck(service);
+    return true;
+  }
+  const age = Date.now() - kept.readAt;
+  return age >= 0 && age < FRESH_FOR;
+}
+
+/** Reads the resources, unless `reuse` and those read before are recent. */
+async function loadResources(reuse = false) {
   blocking = null;
-  const loading = Object.keys(SERVICES).map(loadService);
+  const loading = Object.keys(SERVICES)
+    .filter((service) => !(reuse && restoreResources(service)))
+    .map(loadService);
   render();
   await Promise.all(loading);
 }
 
-/** Reads again the services with a resource changing state, until none does. */
-function scheduleChangeCheck() {
-  clearTimeout(changeCheck);
-  if (blocking) {
+/** Reads a service again while one of its resources changes state. */
+function scheduleChangeCheck(service) {
+  const state = services[service];
+  clearTimeout(state.changeCheck);
+  if (blocking || !state.resources?.some(Aws.isChanging)) {
     return;
   }
-  const changing = Object.keys(SERVICES).filter((service) =>
-    services[service].resources?.some(Aws.isChanging),
+  const delay = state.readAt + SERVICES[service].changeCheckDelay - Date.now();
+  state.changeCheck = setTimeout(
+    () => {
+      if (services[service] === state && !state.loading) {
+        loadService(service);
+      }
+    },
+    Math.max(0, delay),
   );
-  if (changing.length > 0) {
-    changeCheck = setTimeout(
-      () =>
-        changing
-          .filter((service) => !services[service].loading)
-          .forEach(loadService),
-      CHANGE_CHECK_DELAY,
-    );
-  }
 }
 
+function stopChangeChecks() {
+  Object.values(services).forEach((state) => clearTimeout(state.changeCheck));
+}
+
+async function loadProfiles() {
+  profiles = await Aws.listProfiles(run);
+  cache.setProfiles(profiles);
+  renderPickers();
+}
+
+/** Reads the regions enabled for the profile, once until overdrive quits. */
 async function loadRegions() {
-  const asked = selection;
+  const { profile } = selection;
+  const known = cache.session.regions[profile];
+  if (known) {
+    regions = known;
+    renderPickers();
+    return;
+  }
+  if (readingRegions.has(profile)) {
+    return;
+  }
+  readingRegions.add(profile);
   try {
-    const enabled = await Aws.listRegions(run, asked);
-    if (asked === selection && enabled.length > 0) {
-      regions = enabled;
-      renderPickers();
+    const enabled = await Aws.listRegions(run, selection);
+    if (enabled.length > 0) {
+      cache.setRegions(profile, enabled);
+      if (profile === selection.profile) {
+        regions = enabled;
+        renderPickers();
+      }
     }
   } catch (error) {
     // The known regions stay listed; reading the resources shows what is wrong.
     console.error("AWS:", error.message);
+  } finally {
+    readingRegions.delete(profile);
   }
 }
 
 /* Choosing */
 
 async function select(profile, region) {
-  clearTimeout(changeCheck);
+  stopChangeChecks();
   selection = { profile, region };
   services = emptyServices();
   rows = new Map();
   preferences.setSelection(selection);
   renderPickers();
-  await Promise.all([loadResources(), loadRegions()]);
+  await Promise.all([loadResources(true), loadRegions()]);
 }
 
 async function selectProfile(profile) {
@@ -184,21 +260,22 @@ async function start() {
   blocking = null;
   renderSkeleton();
   try {
-    await preferences.load();
+    await Promise.all([preferences.load(), cache.load()]);
+    profiles = cache.session.profiles ?? [];
     const known = preferences.profile;
     if (known && preferences.regions[known]) {
-      // Shown at once; the profiles follow.
+      // Shown at once; the profiles follow, unless read already.
       const loading = select(known, preferences.regions[known]);
-      profiles = await Aws.listProfiles(run);
-      renderPickers();
+      if (!cache.session.profiles) {
+        await loadProfiles();
+      }
       if (profiles.length === 0 || profiles.includes(known)) {
         await loading;
         return;
       }
-    } else {
+    } else if (!cache.session.profiles) {
       // One command first: the user may have to allow it, or to install the CLI.
-      await Aws.checkInstalled(run);
-      profiles = await Aws.listProfiles(run);
+      await loadProfiles();
     }
     await selectProfile(
       profiles.includes("default") ? "default" : (profiles[0] ?? ""),
@@ -252,8 +329,9 @@ async function changePower(resource, action) {
       ? { ...candidate, state: action === "start" ? "starting" : "stopping" }
       : candidate,
   );
+  keepResources(resource.service);
   render();
-  scheduleChangeCheck();
+  scheduleChangeCheck(resource.service);
 }
 
 function toggleFavorite(resource) {
@@ -503,9 +581,15 @@ function render() {
 }
 
 setIconButton(refreshButton, "refresh", "Refresh");
-refreshButton.addEventListener("click", () =>
-  blocking ? start() : loadResources(),
-);
+refreshButton.addEventListener("click", () => {
+  if (blocking) {
+    start();
+    return;
+  }
+  // The profiles are otherwise read once until overdrive quits.
+  loadProfiles().catch((error) => console.error("AWS:", error.message));
+  loadResources();
+});
 profileSelect.addEventListener("change", () => {
   selectProfile(profileSelect.value).catch((error) => {
     blocking = error;

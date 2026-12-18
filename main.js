@@ -1,9 +1,12 @@
-// The background script: opens the panel from the command palette, and goes
-// back to the favorite profile each time overdrive starts.
+// The background script: opens the panel from the command palette and, each
+// time overdrive starts, goes back to the favorite profile and forgets the
+// profiles and regions the panel read.
 
-// The keys are also written in panel/preferences.js, which this page does not load.
+// The keys are also written in panel/preferences.js and panel/cache.js, which
+// this page does not load.
 const PROFILE_KEY = "profile";
 const FAVORITE_PROFILE_KEY = "favoriteProfile";
+const SESSION_KEY = "session";
 
 function reportError(error) {
   console.error("AWS:", error.message);
@@ -24,4 +27,12 @@ overdrive.commands.register("show", () =>
   overdrive.panels.open("resources").catch(reportError),
 );
 
-overdrive.ready().then(selectFavoriteProfile).catch(reportError);
+overdrive
+  .ready()
+  .then(() =>
+    Promise.all([
+      selectFavoriteProfile(),
+      overdrive.storage.delete(SESSION_KEY),
+    ]),
+  )
+  .catch(reportError);

@@ -56,6 +56,10 @@ The plugin never reads your credentials: the AWS CLI does.
 - Some resources cannot be stopped, such as one-time Spot Instances. The panel
   shows the reason AWS gives.
 - Logs sent to CloudWatch are not shown.
+- To run the AWS CLI as little as possible, the panel shows again for a
+  minute what it last read, and reads the profiles and the regions once each
+  time overdrive starts. **Refresh** reads the resources and the profiles
+  again.
 
 ## Development
 

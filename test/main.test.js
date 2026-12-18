@@ -18,6 +18,9 @@ async function startWith(stored) {
       set: async (key, value) => {
         stored[key] = value;
       },
+      delete: async (key) => {
+        delete stored[key];
+      },
     },
   };
   vm.runInNewContext(SCRIPT, { overdrive, console });
@@ -33,4 +36,13 @@ test("goes back to the favorite profile", async () => {
 test("keeps the last profile without a favorite", async () => {
   const stored = await startWith({ profile: "b", favoriteProfile: "" });
   assert.equal(stored.profile, "b");
+});
+
+test("forgets the profiles and regions read before", async () => {
+  const stored = await startWith({
+    session: { profiles: ["a"], regions: {} },
+    resources: { key: "a|eu-west-3", services: {} },
+  });
+  assert.equal(stored.session, undefined);
+  assert.ok(stored.resources);
 });

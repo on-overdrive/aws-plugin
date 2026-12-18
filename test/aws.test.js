@@ -41,8 +41,8 @@ test("tells that the AWS CLI is missing or refused", async () => {
     ["executableMissing", "missing"],
     ["denied", "denied"],
   ]) {
-    const { run } = fakeRun({ "--version": failureOfKind(given) });
-    await assert.rejects(aws.checkInstalled(run), { kind: expected });
+    const { run } = fakeRun({ configure: failureOfKind(given) });
+    await assert.rejects(aws.listProfiles(run), { kind: expected });
   }
 });
 
@@ -186,6 +186,9 @@ test("reads the console of instances that cannot give the latest output", async 
     "ready",
   ]);
   assert.equal(calls, 2);
+  // Not asked for the latest output again.
+  await aws.readConsole(run, SELECTION, "i-1");
+  assert.equal(calls, 3);
 });
 
 test("lists the log files that hold something, the latest first", async () => {

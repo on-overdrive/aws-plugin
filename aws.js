@@ -169,12 +169,10 @@
     return output.trim() ? JSON.parse(output) : null;
   }
 
-  /** Fails with the kind `missing` when the AWS CLI is not installed. */
-  async function checkInstalled(run) {
-    await execute(run, ["--version"]);
-  }
-
-  /** The configured profiles; none when the AWS CLI is too old to list them. */
+  /**
+   * The configured profiles; none when the AWS CLI is too old to list them.
+   * Fails with the kind `missing` or `denied` when it cannot run at all.
+   */
   async function listProfiles(run) {
     try {
       const output = await execute(run, ["configure", "list-profiles"]);
@@ -329,19 +327,25 @@
       : lines.slice(-MAXIMUM_LOG_LINES);
   }
 
+  /** The instances that cannot give their latest output, not asked for it again. */
+  const withoutLatestOutput = new Set();
+
   /** What an instance wrote on its console. */
   async function readConsole(run, selection, identifier) {
     const command = ["ec2", "get-console-output", "--instance-id", identifier];
-    let answer;
-    try {
-      answer = await request(run, selection, [...command, "--latest"]);
-    } catch (error) {
-      // Only instances of the Nitro system give their latest output.
-      if (!/UnsupportedOperation|InvalidParameter/.test(error.message)) {
-        throw error;
+    if (!withoutLatestOutput.has(identifier)) {
+      try {
+        const answer = await request(run, selection, [...command, "--latest"]);
+        return readLogLines(answer?.Output);
+      } catch (error) {
+        // Only instances of the Nitro system give their latest output.
+        if (!/UnsupportedOperation|InvalidParameter/.test(error.message)) {
+          throw error;
+        }
+        withoutLatestOutput.add(identifier);
       }
-      answer = await request(run, selection, command);
     }
+    const answer = await request(run, selection, command);
     return readLogLines(answer?.Output);
   }
 
@@ -388,7 +392,6 @@
     AwsFailure,
     canStop,
     changePower,
-    checkInstalled,
     compareResources,
     configuredRegion,
     isChanging,
